@@ -1,0 +1,86 @@
+Here’s a tight brief of the logics in the current script (the Class A ALAP with guard + competition-aware latest-start version):
+
+Core setup
+
+Resources & BOM: Single finished good E with components A,B,C,D. BOM: A:1, B:1, C:10, D:10.
+
+Cycle times (hrs/unit): A=4, B=4, C=8, D=8, Assembly(E)=0.1.
+
+Calendar & capacity: Mon–Fri only, 8 hours/day, no overtime. All production & assembly are integer units.
+
+Start date: “Today” (normalized to next working day if needed).
+
+Order readiness (availability)
+
+An order becomes AVAILABLE if:
+
+It’s forced (must_meet_by present), or
+
+today ≥ latest_start (see below), and any release_date is satisfied.
+
+Latest-start dates
+
+orig_latest_start (baseline): Computed from order size and cycle times as
+max(component working days) + assembly working days (+ buffer) backward from the target date (prefer must_meet_by, else due_date).
+
+latest_start (dynamic): For Class A orders we pull earlier if the window today→due is short after subtracting the full hour load of all higher-priority / earlier-due orders (“competition-aware” shortage).
+
+Shortage (in hours) → ceil / 8h → extra working days → shift latest_start earlier by that many working days.
+
+Priority & selection (which job to run next)
+
+Forced orders first
+
+Higher demand class (A > B > C)
+
+Earliest due date
+
+order_id tie-breaker
+
+ALAP behavior for Class A (schedule as late as possible)
+
+Compute competition-aware slack for each available A:
+slack = (working days left until due) − (required working days) where required days reflect the order’s machine+assembly time; “days left” implicitly considers that higher-priority work consumes some capacity first.
+
+Hard guard: If any A has slack ≤ 0, schedule the tightest A immediately (prevents slipping past due).
+
+If all available A have slack > 0 and there are non-A orders available, prefer non-A (keeps A near due).
+
+If only A are available with positive slack, pick the A with smallest positive slack (tightest still-safe A).
+
+Production logic within a day
+
+Reset each day’s remaining hours per machine and assembly (8h each).
+
+For the chosen order (processed to completion, possibly over many days):
+
+Produce bottlenecks first (components with larger cycle times: C/D first, then A/B).
+
+Opportunistic prebuild for other AVAILABLE orders except Class A with positive slack (we skip those to avoid too-early builds).
+
+Produce non-bottlenecks late (A/B after C/D).
+
+Assemble (integer units), constrained by assembly hours and inventory; respect release_date.
+
+Inventory & integrity
+
+Component inventory is tracked in integer units; usage follows the BOM at assembly.
+
+Daily hours per machine/assembly are enforced (no >8h/day violations).
+
+Exceptions & diagnostics (no hard aborts)
+
+If a Class A order is still late at completion, or remains infeasible by due even after latest-start pull:
+
+Log an entry in Exceptions.csv with the issue and a recommended_completion_date.
+
+The recommendation is competition-aware: assume all higher-priority work (due no later than the target) is done first, convert required hours to working days per resource, and take the max resulting finish date.
+
+Normal outputs are always produced:
+production_plan.csv, assemble_schedule.csv, inventory_plan.csv, order_metrics.csv, Exceptions.csv.
+
+Key outcomes
+
+Class A orders are kept as close to due as possible (ALAP) but pulled earlier when today→due capacity (net of competition) is too small, and forced immediately once slack ≤ 0.
+
+Lower-class work fills earlier capacity, but never at the risk of pushing a tight A past due (thanks to the hard guard).
